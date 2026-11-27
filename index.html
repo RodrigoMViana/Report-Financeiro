@@ -9987,6 +9987,10 @@ const GESTOR_PC_NAME = {
 const PR_ROWS_MAP = {ventas:10,existencias:11,costes:13,margem:58,margem_pct:59,facturacion:61,cobros:62,dpf:63,alo:64};
 
 function normalizeManagerPC(raw){ if (!raw) return null; return PC_MANAGER_MAP[String(raw).trim().toLowerCase()] || null; }
+// Projetos com gestor definido no site, valendo mais que a coluna T do Pre Cierre (decisao do usuario: o 24AP17 e do
+// Rodrigo mesmo com outro "Gestor Resp. Horizontal" na planilha). Nunca contam como "saiu para fora dos 3".
+var GESTOR_FIXO = { '24AP17': 'Rodrigo' };
+function gestorDoProjetoPC(code, raw) { return GESTOR_FIXO[code] || normalizeManagerPC(raw); }
 function numOrZero(v){ return typeof v === 'number' ? v : 0; }
 function pctDiffCalc(a,b){ if (b===null||b===undefined||b===0) return null; return (a-b)/Math.abs(b)*100; }
 function trendCalcPC(cur, prev){ if (prev===null||prev===undefined) return 'na'; if (Math.abs(cur-prev)<0.01) return 'flat'; return cur>prev?'up':'down'; }
@@ -10165,7 +10169,7 @@ function buildProjectFromPrPc(code, prData, pcData, desc){
 
   return {
     code: code,
-    gestor: normalizeManagerPC(desc.gestor) || 'Rodrigo',
+    gestor: gestorDoProjetoPC(code, desc.gestor) || 'Rodrigo',
     name: desc.descr || desc.operacion || code,
     operacion: desc.operacion, cliente: desc.cliente,
     estado: desc.estado, status: desc.status,
@@ -10332,7 +10336,7 @@ async function handlePreCierreFile(event){
     Object.keys(index).forEach(function(code){
       const result = getPrecierreProjectJS(rows, index, code, colmap);
       if (!result) return;
-      const mgr = normalizeManagerPC(result.desc.gestor);
+      const mgr = gestorDoProjetoPC(code, result.desc.gestor);
       if (!mgr) {
         // gestor nao reconhecido na coluna T (veja PC_MANAGER_MAP). Se o projeto e do site e o nome e claramente
         // de outra pessoa (nao vazio e sem parecer Rodrigo/Dinart/Eca), o projeto saiu para fora dos 3 gestores.
@@ -13391,7 +13395,7 @@ function saidaForaAplicarLocal() {
     const pref = NOTES_PREFIX + SAIDA_PREFIX;
     Object.keys(localStorage).forEach(function(k) {
       if (k.indexOf(pref) !== 0) return;
-      try { const o = JSON.parse(localStorage.getItem(k)); if (o && o.fora && o.code) saidaTirarDoSite(o.code); } catch (e) {}
+      try { const o = JSON.parse(localStorage.getItem(k)); if (o && o.fora && o.code && !GESTOR_FIXO[o.code]) saidaTirarDoSite(o.code); } catch (e) {}
     });
   } catch (e) {}
 }
@@ -13403,7 +13407,7 @@ async function saidaForaCarregar() {
   (rows || []).forEach(function(r) {
     try {
       const o = JSON.parse(r.text);
-      if (!o || !o.fora || !o.code) return;
+      if (!o || !o.fora || !o.code || GESTOR_FIXO[o.code]) return;
       try { localStorage.setItem(NOTES_PREFIX + r.code, r.text); } catch (e) {}
       if (!PROJETOS_FORA[o.code]) { saidaTirarDoSite(o.code); mudou = true; }
     } catch (e) {}
@@ -13573,6 +13577,7 @@ async function saidaVerificar() {
     for (const marca of marcas) {
       if (g !== RP_GESTOR || RP_MODE !== 'unlocked') return;
       const p = DATA.find(function(d) { return d.code === marca.code; });
+      if (GESTOR_FIXO[marca.code] === g) continue;  // gestor fixo no site: nunca sai dele
       if (!marca.fora && (!p || (p.gestor || 'Rodrigo') === g)) continue;  // voltou para o gestor (ou nao existe mais no site)
       const plano = await saidaPlano(g, marca);
       if (plano.transf.length || plano.pessoas.length || plano.temPR) {
